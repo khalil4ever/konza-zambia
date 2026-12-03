@@ -1,0 +1,41 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.admin == true;
+    }
+
+    function isValidImage() {
+      return request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // Worker profile photos and past job galleries (publicly readable to authenticated users)
+    match /workers/{workerId}/public/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == workerId && isValidImage();
+    }
+
+    // Worker NRC identity documents (strictly private to owner and admins)
+    match /workers/{workerId}/kyc/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == workerId || isAdmin());
+      allow write: if isSignedIn() && request.auth.uid == workerId && isValidImage();
+    }
+
+    // Job issue photos attached by customers
+    match /jobs/{jobId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && isValidImage();
+    }
+
+    // Deny everything else
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

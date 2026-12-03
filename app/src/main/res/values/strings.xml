@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Konza</string>
+    <string name="guarantee_tagline">Not fixed? You don\'t pay.</string>
+    <string name="default_notification_channel_id">konza_job_updates</string>
+    <string name="default_notification_channel_name">Job Updates</string>
+    <string name="support_whatsapp_number">+260971000200</string>
+</resources>

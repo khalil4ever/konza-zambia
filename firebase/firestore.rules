@@ -1,0 +1,872 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Konza Home Services Marketplace (Zambia)
+// ===============================================================
+//
+// This security rules file assumes the following Firestore structures:
+//
+// Collection: users
+// Document ID: {userId} (Firebase Auth UID)
+// Fields:
+//   - id: string (optional, immutable, == userId, <= 128)
+//   - phone: string (required, <= 32) - E.164 phone number (PII)
+//   - name: string (required, <= 100) - display name
+//   - address: string (optional, <= 300) - home address (PII)
+//   - defaultAreaId: string (optional, <= 64) - default Lusaka area ID
+//   - role: string (required, enum: 'CUSTOMER' | 'WORKER' | 'ADMIN')
+//   - photoUrl: string (optional, URL or '', <= 1024)
+//   - fcmToken: string (optional, <= 512) - push token (PII/device secret)
+//   - suspended: bool (required) - account suspension flag
+//   - createdAt: int (> 0) or timestamp (required, immutable)
+//   - updatedAt: int (> 0) or timestamp (optional)
+//
+// Collection: workers
+// Document ID: {workerId} (== Firebase Auth UID)
+// NOTE: Sensitive KYC data (NRC photo, mobile money payout number) MUST NOT
+//       be stored here; it is strictly isolated in worker_kyc/{workerId}.
+// Fields:
+//   - id: string (optional, immutable, == workerId, <= 128)
+//   - userId: string (optional, immutable, == workerId, <= 128)
+//   - name: string (required, 1..100)
+//   - phone: string (required, <= 32) - business contact number
+//   - photoUrl: string (optional, URL or '', <= 1024)
+//   - trades: list<string> (required, 1..5 items, enum ServiceCategory)
+//   - workingAreaIds: list<string> (required, <= 25 items)
+//   - pastJobPhotos: list<string> (optional, <= 10 valid URLs)
+//   - startingPriceZmw: number (required, 0..100000)
+//   - bio: string (optional, <= 1000)
+//   - verificationStatus: string (required, enum: 'PENDING' | 'VERIFIED' | 'REJECTED' | 'SUSPENDED' | 'BANNED')
+//   - isAvailable: bool (required)
+//   - ratingAverage: number (required, 0..5)
+//   - ratingCount: int (required, >= 0)
+//   - lowRatingCount: int (optional, >= 0)
+//   - jobsCompleted: int (required, >= 0)
+//   - mobileMoneyProvider: string (optional, enum: 'AIRTEL_MONEY' | 'MTN_MOMO')
+//   - createdAt: int (> 0) or timestamp (required, immutable)
+//   - updatedAt: int (> 0) or timestamp (optional)
+//
+// Collection: worker_kyc
+// Document ID: {workerId} (== Firebase Auth UID)
+// Strictly private to the worker owner and admins.
+// Fields:
+//   - workerId: string (optional, immutable, == workerId, <= 128)
+//   - userId: string (optional, immutable, == workerId, <= 128)
+//   - nrcPhotoUrl: string (required, URL or '', <= 1024)
+//   - nrcNumber: string (optional, <= 32)
+//   - mobileMoneyProvider: string (optional, enum: 'AIRTEL_MONEY' | 'MTN_MOMO')
+//   - mobileMoneyNumber: string (required, <= 32)
+//   - submittedAt: int (> 0) or timestamp (optional, immutable)
+//   - createdAt: int (> 0) or timestamp (optional, immutable)
+//   - updatedAt: int (> 0) or timestamp (optional)
+//
+// Collection: jobs
+// Document ID: {jobId}
+// Fields:
+//   - id: string (optional, immutable, == jobId, <= 128)
+//   - customerId: string (required, immutable, 1..128)
+//   - customerName: string (required, <= 100)
+//   - customerPhone: string (optional, <= 32)
+//   - customerAddress: string (optional, <= 300)
+//   - workerId: string or null (optional, 1..128)
+//   - workerName: string or null (optional, <= 100)
+//   - workerPhone: string or null (optional, <= 32)
+//   - workerPhotoUrl: string or null (optional, URL or '', <= 1024)
+//   - category: string (required, immutable, enum ServiceCategory)
+//   - areaId: string (required, immutable, 1..64)
+//   - areaName: string (required, immutable, 1..100)
+//   - description: string (required, immutable, 1..1500)
+//   - photoUrls: list<string> (optional, <= 6 valid URLs)
+//   - isNearestDispatch: bool (optional)
+//   - status: string (required, enum: 'REQUESTED' | 'ACCEPTED' | 'ON_THE_WAY' | 'IN_PROGRESS' | 'DONE' | 'PAID' | 'CANCELLED' | 'DISPUTED')
+//   - estimatedPriceZmw: number (required, immutable, 0..500000)
+//   - finalPriceZmw: number (optional, 0..500000; > 0 when DONE)
+//   - commissionRate: number (optional, 0.0..0.30)
+//   - commissionAmountZmw: number (optional, 0..500000)
+//   - workerPayoutZmw: number (optional, 0..500000)
+//   - paymentMethod: string or null (optional, enum: 'AIRTEL_MONEY' | 'MTN_MOMO')
+//   - paymentReference: string or null (optional, <= 128)
+//   - paymentStatus: string (required, enum: 'UNPAID' | 'PENDING_CONFIRMATION' | 'PAID' | 'DISPUTED')
+//   - payoutStatus: string (optional, enum: 'PENDING' | 'PAID_OUT' | 'HELD')
+//   - customerRating: int or null (optional, 1..5)
+//   - customerReview: string or null (optional, <= 1000)
+//   - createdAt: int (> 0) or timestamp (required, immutable)
+//   - updatedAt: int (> 0) or timestamp (optional)
+//   - completedAt: int (> 0) or timestamp or null (optional)
+//   - paidAt: int (> 0) or timestamp or null (optional)
+//
+// Collection: reviews
+// Document ID: {reviewId}
+// Immutable after creation (admin delete only).
+// Fields:
+//   - id: string (optional, == reviewId, <= 128)
+//   - jobId: string (required, 1..128) - must reference a PAID job owned by customer
+//   - workerId: string (required, 1..128) - must match referenced job's workerId
+//   - customerId: string (required, == request.auth.uid, 1..128)
+//   - customerName: string (optional, <= 100)
+//   - rating: number (required, integer 1..5)
+//   - comment: string (optional, <= 1000)
+//   - createdAt: int (> 0) or timestamp (required)
+//
+// Collection: disputes
+// Document ID: {disputeId}
+// Fields:
+//   - id: string (optional, immutable, == disputeId, <= 128)
+//   - jobId: string (required, immutable, 1..128)
+//   - jobSummary: string (optional, <= 300)
+//   - raisedByUserId: string (required, immutable, 1..128)
+//   - raisedByName: string (optional, <= 100)
+//   - raisedByRole: string (optional, enum: 'CUSTOMER' | 'WORKER' | 'ADMIN')
+//   - againstUserId: string (required, immutable, 1..128)
+//   - againstName: string (optional, <= 100)
+//   - reason: string (required, 1..200)
+//   - details: string (optional, <= 2000)
+//   - status: string (required, enum: 'OPEN' | 'RESOLVED')
+//   - resolutionNote: string (optional, <= 2000; non-empty when RESOLVED)
+//   - createdAt: int (> 0) or timestamp (required, immutable)
+//   - resolvedAt: int (> 0) or timestamp or null (optional)
+//
+// Collection: reports
+// Document ID: {reportId}
+// Fields:
+//   - id: string (optional, immutable, == reportId, <= 128)
+//   - jobId: string or null (optional, <= 128)
+//   - reporterId: string (required, immutable, 1..128)
+//   - reporterRole: string (optional, enum: 'CUSTOMER' | 'WORKER' | 'ADMIN')
+//   - reportedUserId: string (required, immutable, 1..128)
+//   - reportedUserName: string (optional, <= 100)
+//   - reportedRole: string (optional, enum: 'CUSTOMER' | 'WORKER' | 'ADMIN')
+//   - reason: string (required, 1..200)
+//   - details: string (optional, <= 2000)
+//   - status: string (optional, enum: 'OPEN' | 'REVIEWED' | 'DISMISSED')
+//   - adminNote: string (optional, <= 1000)
+//   - createdAt: int (> 0) or timestamp (required, immutable)
+//   - updatedAt: int (> 0) or timestamp (optional)
+//
+// Document: config/platform
+// Fields:
+//   - commissionRate: number (required, 0.0..0.30)
+//   - autoSuspendBadRatingCount: int (optional, 2..20)
+//   - supportWhatsAppNumber: string (optional, <= 32)
+//   - updatedAt: int (> 0) or timestamp (optional)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Authentication & Role Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        ('admin' in request.auth.token && request.auth.token.admin == true) ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         'role' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ADMIN')
+      );
+    }
+
+    function isNotSuspended() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        'suspended' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.suspended == false;
+    }
+
+    function isVerifiedWorker() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/workers/$(request.auth.uid)) &&
+        'verificationStatus' in get(/databases/$(database)/documents/workers/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/workers/$(request.auth.uid)).data.verificationStatus == 'VERIFIED';
+    }
+
+    function isVerifiedAvailableWorker() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/workers/$(request.auth.uid)) &&
+        'verificationStatus' in get(/databases/$(database)/documents/workers/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/workers/$(request.auth.uid)).data.verificationStatus == 'VERIFIED' &&
+        'isAvailable' in get(/databases/$(database)/documents/workers/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/workers/$(request.auth.uid)).data.isAvailable == true;
+    }
+
+    // ===============================================================
+    // Generic Validation Helper Functions
+    // ===============================================================
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidTimestamp(val) {
+      return (val is int && val > 0) || val is timestamp;
+    }
+
+    function isValidOptionalTimestamp(data, field) {
+      return !(field in data) || data[field] == null || isValidTimestamp(data[field]);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || data[field] == null ||
+        isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 1024 &&
+        (url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    function isValidUrlOrEmpty(url) {
+      return url is string &&
+        url.size() <= 1024 &&
+        (url == '' || url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    function isValidOptionalUrl(data, field) {
+      return !(field in data) || data[field] == null || isValidUrlOrEmpty(data[field]);
+    }
+
+    function isValidOptionalEnum(data, field, allowed) {
+      return !(field in data) || data[field] == null ||
+        (data[field] is string && data[field] in allowed);
+    }
+
+    function isValidUrlList(urls, maxSize) {
+      return urls is list &&
+        urls.size() <= maxSize &&
+        (urls.size() < 1 || isValidUrl(urls[0])) &&
+        (urls.size() < 2 || isValidUrl(urls[1])) &&
+        (urls.size() < 3 || isValidUrl(urls[2])) &&
+        (urls.size() < 4 || isValidUrl(urls[3])) &&
+        (urls.size() < 5 || isValidUrl(urls[4])) &&
+        (urls.size() < 6 || isValidUrl(urls[5])) &&
+        (urls.size() < 7 || isValidUrl(urls[6])) &&
+        (urls.size() < 8 || isValidUrl(urls[7])) &&
+        (urls.size() < 9 || isValidUrl(urls[8])) &&
+        (urls.size() < 10 || isValidUrl(urls[9]));
+    }
+
+    function isValidAreaIdList(areas, maxSize) {
+      return areas is list &&
+        areas.size() <= maxSize &&
+        (areas.size() < 1 || isValidString(areas[0], 1, 64)) &&
+        (areas.size() < 2 || isValidString(areas[1], 1, 64)) &&
+        (areas.size() < 3 || isValidString(areas[2], 1, 64)) &&
+        (areas.size() < 4 || isValidString(areas[3], 1, 64)) &&
+        (areas.size() < 5 || isValidString(areas[4], 1, 64));
+    }
+
+    function isValidServiceCategory(val) {
+      return val is string &&
+        val in ['PLUMBER', 'ELECTRICIAN', 'MECHANIC', 'WELDER', 'CLEANER'];
+    }
+
+    function isValidPaymentMethod(val) {
+      return val is string && val in ['AIRTEL_MONEY', 'MTN_MOMO'];
+    }
+
+    function isValidUserRole(val) {
+      return val is string && val in ['CUSTOMER', 'WORKER', 'ADMIN'];
+    }
+
+    function isValidWorkerVerificationStatus(val) {
+      return val is string &&
+        val in ['PENDING', 'VERIFIED', 'REJECTED', 'SUSPENDED', 'BANNED'];
+    }
+
+    function isValidJobStatus(val) {
+      return val is string &&
+        val in [
+          'REQUESTED',
+          'ACCEPTED',
+          'ON_THE_WAY',
+          'IN_PROGRESS',
+          'DONE',
+          'PAID',
+          'CANCELLED',
+          'DISPUTED'
+        ];
+    }
+
+    function isValidPaymentStatus(val) {
+      return val is string &&
+        val in ['UNPAID', 'PENDING_CONFIRMATION', 'PAID', 'DISPUTED'];
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidUser(data, userId) {
+      return hasOnlyAllowedFields([
+          'id', 'phone', 'name', 'address', 'defaultAreaId',
+          'role', 'photoUrl', 'fcmToken', 'suspended', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(['phone', 'name', 'role', 'suspended', 'createdAt']) &&
+        (!('id' in data) || data.id == userId) &&
+        isValidString(data.phone, 0, 32) &&
+        isValidString(data.name, 0, 100) &&
+        isValidOptionalString(data, 'address', 0, 300) &&
+        isValidOptionalString(data, 'defaultAreaId', 0, 64) &&
+        isValidUserRole(data.role) &&
+        isValidOptionalUrl(data, 'photoUrl') &&
+        isValidOptionalString(data, 'fcmToken', 0, 512) &&
+        data.suspended is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidWorker(data, workerId) {
+      return hasOnlyAllowedFields([
+          'id', 'userId', 'name', 'phone', 'photoUrl',
+          'trades', 'workingAreaIds', 'pastJobPhotos', 'startingPriceZmw',
+          'bio', 'verificationStatus', 'isAvailable', 'ratingAverage',
+          'ratingCount', 'lowRatingCount', 'jobsCompleted',
+          'mobileMoneyProvider', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'name', 'phone', 'trades', 'workingAreaIds', 'startingPriceZmw',
+          'verificationStatus', 'isAvailable', 'ratingAverage',
+          'ratingCount', 'jobsCompleted', 'createdAt'
+        ]) &&
+        (!('id' in data) || data.id == workerId) &&
+        (!('userId' in data) || data.userId == workerId) &&
+        isValidString(data.name, 1, 100) &&
+        isValidString(data.phone, 0, 32) &&
+        isValidOptionalUrl(data, 'photoUrl') &&
+        data.trades is list &&
+        data.trades.size() >= 1 &&
+        data.trades.size() <= 5 &&
+        data.trades.hasOnly(['PLUMBER', 'ELECTRICIAN', 'MECHANIC', 'WELDER', 'CLEANER']) &&
+        isValidAreaIdList(data.workingAreaIds, 25) &&
+        (!('pastJobPhotos' in data) || data.pastJobPhotos == null || isValidUrlList(data.pastJobPhotos, 10)) &&
+        data.startingPriceZmw is number &&
+        data.startingPriceZmw >= 0 &&
+        data.startingPriceZmw <= 100000 &&
+        isValidOptionalString(data, 'bio', 0, 1000) &&
+        isValidWorkerVerificationStatus(data.verificationStatus) &&
+        data.isAvailable is bool &&
+        data.ratingAverage is number &&
+        data.ratingAverage >= 0 &&
+        data.ratingAverage <= 5 &&
+        data.ratingCount is int &&
+        data.ratingCount >= 0 &&
+        (!('lowRatingCount' in data) || (data.lowRatingCount is int && data.lowRatingCount >= 0)) &&
+        data.jobsCompleted is int &&
+        data.jobsCompleted >= 0 &&
+        isValidOptionalEnum(data, 'mobileMoneyProvider', ['AIRTEL_MONEY', 'MTN_MOMO']) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidWorkerKyc(data, workerId) {
+      return hasOnlyAllowedFields([
+          'workerId', 'userId', 'nrcPhotoUrl', 'nrcNumber',
+          'mobileMoneyProvider', 'mobileMoneyNumber',
+          'submittedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(['nrcPhotoUrl', 'mobileMoneyNumber']) &&
+        (!('workerId' in data) || data.workerId == workerId) &&
+        (!('userId' in data) || data.userId == workerId) &&
+        isValidUrlOrEmpty(data.nrcPhotoUrl) &&
+        isValidOptionalString(data, 'nrcNumber', 0, 32) &&
+        isValidOptionalEnum(data, 'mobileMoneyProvider', ['AIRTEL_MONEY', 'MTN_MOMO']) &&
+        isValidString(data.mobileMoneyNumber, 0, 32) &&
+        isValidOptionalTimestamp(data, 'submittedAt') &&
+        isValidOptionalTimestamp(data, 'createdAt') &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidJob(data, jobId) {
+      return hasOnlyAllowedFields([
+          'id', 'customerId', 'customerName', 'customerPhone', 'customerAddress',
+          'workerId', 'workerName', 'workerPhone', 'workerPhotoUrl',
+          'category', 'areaId', 'areaName', 'description', 'photoUrls',
+          'isNearestDispatch', 'status', 'estimatedPriceZmw', 'finalPriceZmw',
+          'commissionRate', 'commissionAmountZmw', 'workerPayoutZmw',
+          'paymentMethod', 'paymentReference', 'paymentStatus', 'payoutStatus',
+          'customerRating', 'customerReview', 'createdAt', 'updatedAt',
+          'completedAt', 'paidAt'
+        ]) &&
+        hasRequiredFields([
+          'customerId', 'customerName', 'category', 'areaId', 'areaName',
+          'description', 'status', 'estimatedPriceZmw', 'paymentStatus', 'createdAt'
+        ]) &&
+        (!('id' in data) || data.id == jobId) &&
+        isValidString(data.customerId, 1, 128) &&
+        isValidString(data.customerName, 0, 100) &&
+        isValidOptionalString(data, 'customerPhone', 0, 32) &&
+        isValidOptionalString(data, 'customerAddress', 0, 300) &&
+        isValidOptionalString(data, 'workerId', 1, 128) &&
+        isValidOptionalString(data, 'workerName', 0, 100) &&
+        isValidOptionalString(data, 'workerPhone', 0, 32) &&
+        isValidOptionalUrl(data, 'workerPhotoUrl') &&
+        isValidServiceCategory(data.category) &&
+        isValidString(data.areaId, 1, 64) &&
+        isValidString(data.areaName, 1, 100) &&
+        isValidString(data.description, 1, 1500) &&
+        (!('photoUrls' in data) || data.photoUrls == null || isValidUrlList(data.photoUrls, 6)) &&
+        (!('isNearestDispatch' in data) || data.isNearestDispatch is bool) &&
+        isValidJobStatus(data.status) &&
+        data.estimatedPriceZmw is number &&
+        data.estimatedPriceZmw >= 0 &&
+        data.estimatedPriceZmw <= 500000 &&
+        (!('finalPriceZmw' in data) ||
+          (data.finalPriceZmw is number && data.finalPriceZmw >= 0 && data.finalPriceZmw <= 500000)) &&
+        (!('commissionRate' in data) ||
+          (data.commissionRate is number && data.commissionRate >= 0.0 && data.commissionRate <= 0.30)) &&
+        (!('commissionAmountZmw' in data) ||
+          (data.commissionAmountZmw is number && data.commissionAmountZmw >= 0 && data.commissionAmountZmw <= 500000)) &&
+        (!('workerPayoutZmw' in data) ||
+          (data.workerPayoutZmw is number && data.workerPayoutZmw >= 0 && data.workerPayoutZmw <= 500000)) &&
+        isValidOptionalEnum(data, 'paymentMethod', ['AIRTEL_MONEY', 'MTN_MOMO']) &&
+        isValidOptionalString(data, 'paymentReference', 0, 128) &&
+        isValidPaymentStatus(data.paymentStatus) &&
+        isValidOptionalEnum(data, 'payoutStatus', ['PENDING', 'PAID_OUT', 'HELD']) &&
+        (!('customerRating' in data) || data.customerRating == null ||
+          (data.customerRating is number && data.customerRating in [1, 2, 3, 4, 5])) &&
+        isValidOptionalString(data, 'customerReview', 0, 1000) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidOptionalTimestamp(data, 'updatedAt') &&
+        isValidOptionalTimestamp(data, 'completedAt') &&
+        isValidOptionalTimestamp(data, 'paidAt');
+    }
+
+    function isValidReview(data, reviewId) {
+      return hasOnlyAllowedFields([
+          'id', 'jobId', 'workerId', 'customerId',
+          'customerName', 'rating', 'comment', 'createdAt'
+        ]) &&
+        hasRequiredFields(['jobId', 'workerId', 'customerId', 'rating', 'createdAt']) &&
+        (!('id' in data) || data.id == reviewId) &&
+        isValidString(data.jobId, 1, 128) &&
+        isValidString(data.workerId, 1, 128) &&
+        isValidString(data.customerId, 1, 128) &&
+        isValidOptionalString(data, 'customerName', 0, 100) &&
+        data.rating is number &&
+        data.rating in [1, 2, 3, 4, 5] &&
+        isValidOptionalString(data, 'comment', 0, 1000) &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidDispute(data, disputeId) {
+      return hasOnlyAllowedFields([
+          'id', 'jobId', 'jobSummary', 'raisedByUserId', 'raisedByName',
+          'raisedByRole', 'againstUserId', 'againstName', 'reason',
+          'details', 'status', 'resolutionNote', 'createdAt', 'resolvedAt'
+        ]) &&
+        hasRequiredFields([
+          'jobId', 'raisedByUserId', 'againstUserId', 'reason', 'status', 'createdAt'
+        ]) &&
+        (!('id' in data) || data.id == disputeId) &&
+        isValidString(data.jobId, 1, 128) &&
+        isValidOptionalString(data, 'jobSummary', 0, 300) &&
+        isValidString(data.raisedByUserId, 1, 128) &&
+        isValidOptionalString(data, 'raisedByName', 0, 100) &&
+        isValidOptionalEnum(data, 'raisedByRole', ['CUSTOMER', 'WORKER', 'ADMIN']) &&
+        isValidString(data.againstUserId, 1, 128) &&
+        isValidOptionalString(data, 'againstName', 0, 100) &&
+        isValidString(data.reason, 1, 200) &&
+        isValidOptionalString(data, 'details', 0, 2000) &&
+        data.status is string && data.status in ['OPEN', 'RESOLVED'] &&
+        isValidOptionalString(data, 'resolutionNote', 0, 2000) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidOptionalTimestamp(data, 'resolvedAt');
+    }
+
+    function isValidReport(data, reportId) {
+      return hasOnlyAllowedFields([
+          'id', 'jobId', 'reporterId', 'reporterRole', 'reportedUserId',
+          'reportedUserName', 'reportedRole', 'reason', 'details',
+          'status', 'adminNote', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(['reporterId', 'reportedUserId', 'reason', 'createdAt']) &&
+        (!('id' in data) || data.id == reportId) &&
+        isValidOptionalString(data, 'jobId', 1, 128) &&
+        isValidString(data.reporterId, 1, 128) &&
+        isValidOptionalEnum(data, 'reporterRole', ['CUSTOMER', 'WORKER', 'ADMIN']) &&
+        isValidString(data.reportedUserId, 1, 128) &&
+        isValidOptionalString(data, 'reportedUserName', 0, 100) &&
+        isValidOptionalEnum(data, 'reportedRole', ['CUSTOMER', 'WORKER', 'ADMIN']) &&
+        isValidString(data.reason, 1, 200) &&
+        isValidOptionalString(data, 'details', 0, 2000) &&
+        isValidOptionalEnum(data, 'status', ['OPEN', 'REVIEWED', 'DISMISSED']) &&
+        isValidOptionalString(data, 'adminNote', 0, 1000) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidPlatformConfig(data) {
+      return hasOnlyAllowedFields([
+          'commissionRate', 'autoSuspendBadRatingCount',
+          'supportWhatsAppNumber', 'updatedAt'
+        ]) &&
+        hasRequiredFields(['commissionRate']) &&
+        data.commissionRate is number &&
+        data.commissionRate >= 0.0 &&
+        data.commissionRate <= 0.30 &&
+        (!('autoSuspendBadRatingCount' in data) ||
+          (data.autoSuspendBadRatingCount is int &&
+           data.autoSuspendBadRatingCount >= 2 &&
+           data.autoSuspendBadRatingCount <= 20)) &&
+        isValidOptionalString(data, 'supportWhatsAppNumber', 0, 32) &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    // ===============================================================
+    // Job Workflow Transition Helpers
+    // ===============================================================
+
+    function isValidCustomerJobUpdate() {
+      let prev = resource.data.status;
+      let next = request.resource.data.status;
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+
+      // 1. Cancel job while still REQUESTED
+      let isCancel = prev == 'REQUESTED' &&
+        next == 'CANCELLED' &&
+        changed.hasOnly(['status', 'updatedAt']);
+
+      // 2. Confirm & Pay ONLY after worker has marked the job DONE
+      let isConfirmAndPay = prev == 'DONE' &&
+        next == 'PAID' &&
+        request.resource.data.paymentStatus in ['PAID', 'PENDING_CONFIRMATION'] &&
+        'paymentMethod' in request.resource.data &&
+        isValidPaymentMethod(request.resource.data.paymentMethod) &&
+        changed.hasOnly([
+          'status', 'paymentStatus', 'paymentMethod', 'paymentReference',
+          'paidAt', 'commissionRate', 'commissionAmountZmw',
+          'workerPayoutZmw', 'payoutStatus', 'updatedAt'
+        ]);
+
+      // 3. Submit rating & review once on a PAID job
+      let isSubmitRating = prev == 'PAID' &&
+        next == 'PAID' &&
+        (!('customerRating' in resource.data) || resource.data.customerRating == null) &&
+        'customerRating' in request.resource.data &&
+        request.resource.data.customerRating is number &&
+        request.resource.data.customerRating in [1, 2, 3, 4, 5] &&
+        changed.hasOnly(['customerRating', 'customerReview', 'updatedAt']);
+
+      // 4. Raise dispute on an active/completed job
+      let isRaiseDispute = prev in ['ACCEPTED', 'ON_THE_WAY', 'IN_PROGRESS', 'DONE', 'PAID'] &&
+        next == 'DISPUTED' &&
+        (!changed.hasAny(['paymentStatus']) || request.resource.data.paymentStatus == 'DISPUTED') &&
+        (!changed.hasAny(['payoutStatus']) ||
+          ('payoutStatus' in request.resource.data && request.resource.data.payoutStatus == 'HELD')) &&
+        changed.hasOnly(['status', 'paymentStatus', 'payoutStatus', 'updatedAt']);
+
+      return resource.data.customerId == request.auth.uid &&
+        (isCancel || isConfirmAndPay || isSubmitRating || isRaiseDispute);
+    }
+
+    function isValidWorkerAcceptOrDecline() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let isBroadcastOrAssignedToMe =
+        !('workerId' in resource.data) ||
+        resource.data.workerId == null ||
+        resource.data.workerId == request.auth.uid;
+
+      // Verified worker accepts an open broadcast or directly requested job
+      let isAccept = isVerifiedWorker() &&
+        resource.data.status == 'REQUESTED' &&
+        resource.data.customerId != request.auth.uid &&
+        isBroadcastOrAssignedToMe &&
+        request.resource.data.status == 'ACCEPTED' &&
+        'workerId' in request.resource.data &&
+        request.resource.data.workerId == request.auth.uid &&
+        changed.hasOnly([
+          'status', 'workerId', 'workerName', 'workerPhone', 'workerPhotoUrl', 'updatedAt'
+        ]);
+
+      // Assigned worker declines a direct REQUESTED job (releases to broadcast or cancels)
+      let isDecline = resource.data.status == 'REQUESTED' &&
+        'workerId' in resource.data &&
+        resource.data.workerId == request.auth.uid &&
+        ((request.resource.data.status == 'REQUESTED' &&
+          (!('workerId' in request.resource.data) || request.resource.data.workerId == null)) ||
+         request.resource.data.status == 'CANCELLED') &&
+        changed.hasOnly([
+          'status', 'workerId', 'workerName', 'workerPhone',
+          'workerPhotoUrl', 'isNearestDispatch', 'updatedAt'
+        ]);
+
+      return isAccept || isDecline;
+    }
+
+    function isValidAssignedWorkerProgressUpdate() {
+      let prev = resource.data.status;
+      let next = request.resource.data.status;
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+
+      // Strict forward workflow: ACCEPTED -> ON_THE_WAY -> IN_PROGRESS -> DONE
+      let isOnTheWay = prev == 'ACCEPTED' &&
+        next == 'ON_THE_WAY' &&
+        changed.hasOnly(['status', 'updatedAt']);
+
+      let isInProgress = prev == 'ON_THE_WAY' &&
+        next == 'IN_PROGRESS' &&
+        changed.hasOnly(['status', 'updatedAt']);
+
+      let isMarkDone = prev == 'IN_PROGRESS' &&
+        next == 'DONE' &&
+        'finalPriceZmw' in request.resource.data &&
+        request.resource.data.finalPriceZmw is number &&
+        request.resource.data.finalPriceZmw > 0 &&
+        changed.hasOnly([
+          'status', 'finalPriceZmw', 'completedAt',
+          'commissionRate', 'commissionAmountZmw', 'workerPayoutZmw', 'updatedAt'
+        ]);
+
+      let isWorkerDispute = prev in ['ACCEPTED', 'ON_THE_WAY', 'IN_PROGRESS', 'DONE'] &&
+        next == 'DISPUTED' &&
+        (!changed.hasAny(['paymentStatus']) || request.resource.data.paymentStatus == 'DISPUTED') &&
+        (!changed.hasAny(['payoutStatus']) ||
+          ('payoutStatus' in request.resource.data && request.resource.data.payoutStatus == 'HELD')) &&
+        changed.hasOnly(['status', 'paymentStatus', 'payoutStatus', 'updatedAt']);
+
+      return 'workerId' in resource.data &&
+        resource.data.workerId == request.auth.uid &&
+        'workerId' in request.resource.data &&
+        request.resource.data.workerId == resource.data.workerId &&
+        (isOnTheWay || isInProgress || isMarkDone || isWorkerDispute);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Users collection (contains PII: phone, address, fcmToken)
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+
+      allow create: if isOwner(userId) &&
+        isValidUser(request.resource.data, userId) &&
+        request.resource.data.role in ['CUSTOMER', 'WORKER'] &&
+        request.resource.data.suspended == false;
+
+      allow update: if isValidUser(request.resource.data, userId) &&
+        areImmutableFieldsUnchanged(['id', 'createdAt']) && (
+          (isOwner(userId) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'name', 'address', 'defaultAreaId', 'photoUrl', 'fcmToken', 'role', 'updatedAt'
+            ]) &&
+            resource.data.role != 'ADMIN' &&
+            request.resource.data.role in ['CUSTOMER', 'WORKER'] &&
+            request.resource.data.suspended == resource.data.suspended) ||
+          isAdmin()
+        );
+
+      allow delete: if false;
+    }
+
+    // Public-to-authenticated worker profiles (verified only for non-owners/non-admins)
+    match /workers/{workerId} {
+      allow read: if isAuthenticated() && (
+        resource.data.verificationStatus == 'VERIFIED' ||
+        isOwner(workerId) ||
+        isAdmin()
+      );
+
+      allow create: if isOwner(workerId) &&
+        isValidWorker(request.resource.data, workerId) &&
+        request.resource.data.verificationStatus == 'PENDING' &&
+        request.resource.data.ratingAverage == 0 &&
+        request.resource.data.ratingCount == 0 &&
+        request.resource.data.jobsCompleted == 0 &&
+        (!('lowRatingCount' in request.resource.data) || request.resource.data.lowRatingCount == 0);
+
+      allow update: if isValidWorker(request.resource.data, workerId) &&
+        areImmutableFieldsUnchanged(['id', 'userId', 'createdAt']) && (
+          (isOwner(workerId) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'isAvailable', 'bio', 'workingAreaIds', 'startingPriceZmw',
+              'pastJobPhotos', 'photoUrl', 'updatedAt'
+            ]) &&
+            areImmutableFieldsUnchanged([
+              'verificationStatus', 'ratingAverage', 'ratingCount',
+              'jobsCompleted', 'lowRatingCount'
+            ]) &&
+            (!(resource.data.verificationStatus in ['SUSPENDED', 'BANNED', 'REJECTED']) ||
+              request.resource.data.isAvailable == false)) ||
+          isAdmin()
+        );
+
+      allow delete: if false;
+    }
+
+    // Sensitive worker KYC documents & mobile money payout details
+    match /worker_kyc/{workerId} {
+      allow read: if isOwner(workerId) || isAdmin();
+
+      allow create: if (isOwner(workerId) || isAdmin()) &&
+        isValidWorkerKyc(request.resource.data, workerId);
+
+      allow update: if (isOwner(workerId) || isAdmin()) &&
+        isValidWorkerKyc(request.resource.data, workerId) &&
+        areImmutableFieldsUnchanged(['workerId', 'userId', 'submittedAt', 'createdAt']);
+
+      allow delete: if false;
+    }
+
+    // Jobs lifecycle collection
+    match /jobs/{jobId} {
+      allow read: if isAuthenticated() && (
+        resource.data.customerId == request.auth.uid ||
+        resource.data.workerId == request.auth.uid ||
+        (isVerifiedAvailableWorker() &&
+          resource.data.status == 'REQUESTED' &&
+          resource.data.workerId == null) ||
+        isAdmin()
+      );
+
+      allow create: if isNotSuspended() &&
+        isValidJob(request.resource.data, jobId) &&
+        request.resource.data.customerId == request.auth.uid &&
+        (!('workerId' in request.resource.data) ||
+          request.resource.data.workerId != request.auth.uid) &&
+        request.resource.data.status == 'REQUESTED' &&
+        request.resource.data.paymentStatus == 'UNPAID' &&
+        (!('payoutStatus' in request.resource.data) ||
+          request.resource.data.payoutStatus == 'PENDING') &&
+        request.resource.data.estimatedPriceZmw >= 0 &&
+        (!('finalPriceZmw' in request.resource.data) ||
+          request.resource.data.finalPriceZmw == 0 ||
+          request.resource.data.finalPriceZmw == request.resource.data.estimatedPriceZmw) &&
+        (!('customerRating' in request.resource.data) ||
+          request.resource.data.customerRating == null) &&
+        (!('customerReview' in request.resource.data) ||
+          request.resource.data.customerReview == null) &&
+        (!('completedAt' in request.resource.data) ||
+          request.resource.data.completedAt == null) &&
+        (!('paidAt' in request.resource.data) ||
+          request.resource.data.paidAt == null);
+
+      allow update: if isAuthenticated() &&
+        isValidJob(request.resource.data, jobId) &&
+        areImmutableFieldsUnchanged(['id', 'customerId', 'createdAt']) && (
+          (areImmutableFieldsUnchanged([
+              'category', 'areaId', 'areaName', 'description',
+              'photoUrls', 'estimatedPriceZmw'
+            ]) && (
+              isValidCustomerJobUpdate() ||
+              isValidWorkerAcceptOrDecline() ||
+              isValidAssignedWorkerProgressUpdate()
+            )) ||
+          isAdmin()
+        );
+
+      allow delete: if false;
+    }
+
+    // Reviews collection (immutable; only customer of a PAID job can create)
+    match /reviews/{reviewId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isNotSuspended() &&
+        isValidReview(request.resource.data, reviewId) &&
+        request.resource.data.customerId == request.auth.uid &&
+        exists(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)) &&
+        get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.customerId == request.auth.uid &&
+        get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.status == 'PAID' &&
+        'workerId' in get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data &&
+        get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.workerId == request.resource.data.workerId;
+
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // Disputes collection (participants + admin read; admin-only resolution)
+    match /disputes/{disputeId} {
+      allow read: if isAuthenticated() && (
+        resource.data.raisedByUserId == request.auth.uid ||
+        resource.data.againstUserId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isAuthenticated() &&
+        isValidDispute(request.resource.data, disputeId) &&
+        request.resource.data.raisedByUserId == request.auth.uid &&
+        request.resource.data.againstUserId != request.auth.uid &&
+        request.resource.data.status == 'OPEN' &&
+        (!('resolutionNote' in request.resource.data) ||
+          request.resource.data.resolutionNote == '') &&
+        (!('resolvedAt' in request.resource.data) ||
+          request.resource.data.resolvedAt == null) &&
+        exists(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)) && (
+          get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.customerId == request.auth.uid ||
+          ('workerId' in get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data &&
+           get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.workerId == request.auth.uid)
+        );
+
+      allow update: if isAdmin() &&
+        isValidDispute(request.resource.data, disputeId) &&
+        areImmutableFieldsUnchanged([
+          'id', 'jobId', 'raisedByUserId', 'againstUserId', 'createdAt'
+        ]) &&
+        request.resource.data.status == 'RESOLVED' &&
+        'resolutionNote' in request.resource.data &&
+        isValidString(request.resource.data.resolutionNote, 1, 2000);
+
+      allow delete: if false;
+    }
+
+    // Safety reports collection
+    match /reports/{reportId} {
+      allow read: if isAuthenticated() && (
+        resource.data.reporterId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isAuthenticated() &&
+        isValidReport(request.resource.data, reportId) &&
+        request.resource.data.reporterId == request.auth.uid &&
+        request.resource.data.reportedUserId != request.auth.uid &&
+        (!('status' in request.resource.data) ||
+          request.resource.data.status == 'OPEN') &&
+        (!('adminNote' in request.resource.data) ||
+          request.resource.data.adminNote == null ||
+          request.resource.data.adminNote == '');
+
+      allow update: if isAdmin() &&
+        isValidReport(request.resource.data, reportId) &&
+        areImmutableFieldsUnchanged(['id', 'reporterId', 'reportedUserId', 'createdAt']);
+
+      allow delete: if isAdmin();
+    }
+
+    // Platform configuration singleton
+    match /config/platform {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin() && isValidPlatformConfig(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Default catch-all deny rule for all other paths and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,33 @@
+# Gradle & Android build outputs
+.gradle/
+build/
+app/build/
+captures/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Local config & keystores (never commit signing keys or machine paths)
+local.properties
+*.jks
+*.keystore
+
+# IDE files
+.idea/
+*.iml
+.cxx/
+.externalNativeBuild/
+
+# Firebase Functions & Emulators
+firebase/functions/node_modules/
+firebase/functions/lib/
+firebase/.firebase/
+firebase/firebase-debug.log
+firebase/firestore-debug.log
+firebase/ui-debug.log
+
+# OS files
+.DS_Store
+Thumbs.db

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Konza" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <style name="Theme.Konza.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/konza_forest_green</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_konza_splash</item>
+        <item name="windowSplashScreenAnimationDuration">350</item>
+        <item name="postSplashScreenTheme">@style/Theme.Konza</item>
+    </style>
+</resources>

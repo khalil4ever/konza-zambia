@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="konza_forest_green">#14532D</color>
+    <color name="konza_forest_deep">#0F3F22</color>
+    <color name="konza_copper">#C2591A</color>
+    <color name="konza_copper_bright">#E07A2F</color>
+    <color name="konza_alabaster">#F7F6F2</color>
+    <color name="konza_night_bg">#0E1511</color>
+</resources>
